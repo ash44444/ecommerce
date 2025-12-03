@@ -7,46 +7,38 @@ const morgan = require("morgan");
 const logger = require("./utils/logger");
 const helmet = require("helmet");
 const rateLimit = require("express-rate-limit");
-//const mongoSanitize = require("express-mongo-sanitize");
-//const xss = require("xss-clean");
 const hpp = require("hpp");
+const mongoSanitize = require("express-mongo-sanitize");
+const xss = require("xss-clean");
 require("dotenv").config();
 
 const authRoutes = require("./routes/auth");
-
 const productRoutes = require("./routes/product");
-
 
 const app = express();
 
-// --------------- Basic Security ---------------
+// ------------------- BASIC SECURITY -------------------
 app.disable("x-powered-by");
 app.use(helmet());
-//app.use(mongoSanitize());
-// Rate limiting
-const apiLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 100,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    success: false,
-    message: "Too many requests from this IP, please try again later.",
-  },
-});
-app.use("/api", apiLimiter);
 
+// ------------------- BODY PARSER (must be before sanitize) -------------------
+app.use(express.json({ limit: "10kb" }));
+app.use(cookieParser());
 
+// ------------------- SANITIZERS (after body parser) -------------------
+app.use(
+  mongoSanitize({
+    replaceWith: "_" // optional: helps testing
+  })
+);
 
-// XSS protection
-//app.use(xss());
+app.use(xss());
 
-// HTTP parameter pollution protection
+// ------------------- HTTP PARAMETER POLLUTION -------------------
 app.use(hpp());
 
-// --------------- CORS ---------------
+// ------------------- CORS -------------------
 const allowedOrigin = process.env.FRONTEND_URL || "http://localhost:5173";
-
 app.use(
   cors({
     origin: allowedOrigin,
@@ -56,19 +48,39 @@ app.use(
   })
 );
 
+// ------------------- RATE LIMIT -------------------
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 100,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many requests from this IP. Try again later.",
+  },
+});
+app.use("/api", apiLimiter);
 
-// --------------- Body & Cookies ---------------
-app.use(express.json({ limit: "10kb" }));
-app.use(cookieParser());
-
-// --------------- HTTP Logger ---------------
+// ------------------- LOGGER -------------------
 app.use(
   morgan("combined", {
     stream: logger.stream,
   })
 );
 
-// --------------- Routes ---------------
+// ------------------- TEST SECURITY ROUTE -------------------
+app.post("/api/test-security", (req, res) => {
+  console.log("BODY RECEIVED =", req.body);
+  console.log("QUERY RECEIVED =", req.query);
+
+  return res.json({
+    success: true,
+    body: req.body,
+    query: req.query,
+  });
+});
+
+// ------------------- ROUTES -------------------
 app.get("/", (req, res) => {
   res.send("Ecommerce Auth Backend Running");
 });
@@ -76,7 +88,7 @@ app.get("/", (req, res) => {
 app.use("/api", authRoutes);
 app.use("/api", productRoutes);
 
-// --------------- Global Error Handler ---------------
+// ------------------- GLOBAL ERROR HANDLER -------------------
 app.use((err, req, res, next) => {
   logger.error("Unhandled error: %s", err.message, { stack: err.stack });
   res.status(err.statusCode || 500).json({
@@ -85,7 +97,7 @@ app.use((err, req, res, next) => {
   });
 });
 
-// --------------- MongoDB + Server Start ---------------
+// ------------------- DB + SERVER -------------------
 mongoose
   .connect(process.env.MONGO_URI)
   .then(() => {
